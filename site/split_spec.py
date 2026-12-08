@@ -22,6 +22,10 @@ import sys
 from pathlib import Path
 
 BASE_URL = "https://agentdocsspec.com/spec/web/"
+LINK_OR_CODE_RE = re.compile(
+    r"\[(?P<label>[^\]]+)\]\(#(?P<anchor>[\w\-]+)\)"
+    r"|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)"
+)
 
 # page slug -> (title, description, weight)
 PAGES = {
@@ -107,22 +111,45 @@ def github_anchor(heading: str) -> str:
     text = text.replace(" ", "-")
     return text
 
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
+def fence_states(lines):
+    """Yield (line, in_code) for each line; fence lines count as code.
+
+    A fence closes only on the same character repeated at least as many
+    times as the opener, with nothing but whitespace after it, so a
+    ```` block can show ``` examples. Fences may be indented, as they are
+    inside list items.
+    """
+    fence = None
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if fence is None:
+            # A backtick fence's info string cannot contain backticks.
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = m.group(1)
+                yield line, True
+            else:
+                yield line, False
+        else:
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and m.group(2).strip() == ""
+            ):
+                fence = None
+            yield line, True
+
 
 def split_sections(lines):
     """Yield (h2_title_or_None, [lines]) fence-aware; first item is preamble."""
     sections = []
     current_title = None
     current = []
-    fence = None
-    for line in lines:
-        m = re.match(r"^(```+|~~~+)", line)
-        if m:
-            tick = m.group(1)[0] * 3
-            if fence is None:
-                fence = tick
-            elif line.strip().startswith(fence):
-                fence = None
-        if fence is None and line.startswith("## ") and not line.startswith("###"):
+    for line, in_code in fence_states(lines):
+        if not in_code and line.startswith("## ") and not line.startswith("###"):
             sections.append((current_title, current))
             current_title = line[3:].strip()
             current = [line]
@@ -133,17 +160,8 @@ def split_sections(lines):
 
 
 def collect_anchors(page_lines, slug, anchor_map):
-    fence = None
-    for line in page_lines:
-        m = re.match(r"^(```+|~~~+)", line)
-        if m:
-            tick = m.group(1)[0] * 3
-            if fence is None:
-                fence = tick
-            elif line.strip().startswith(fence):
-                fence = None
-            continue
-        if fence is None and re.match(r"^#{1,6} ", line):
+    for line, in_code in fence_states(page_lines):
+        if not in_code and re.match(r"^#{1,6} ", line):
             anchor = github_anchor(line)
             if anchor in anchor_map and anchor_map[anchor] != slug:
                 print(
@@ -157,7 +175,7 @@ def collect_anchors(page_lines, slug, anchor_map):
 
 def rewrite_links(text, slug, anchor_map, page_title_anchors):
     def repl(m):
-        label, anchor = m.group(1), m.group(2)
+        label, anchor = m.group("label"), m.group("anchor")
         target = anchor_map.get(anchor)
         if target is None:
             print(f"WARNING: unresolved anchor '#{anchor}' on {slug}", file=sys.stderr)
@@ -169,7 +187,17 @@ def rewrite_links(text, slug, anchor_map, page_title_anchors):
             return f"[{label}]({BASE_URL}{page_path})"
         return f"[{label}]({BASE_URL}{page_path}#{anchor})"
 
-    return re.sub(r"\[([^\]]+)\]\(#([\w\-]+)\)", repl, text)
+    def rewrite_prose(line):
+        # Leave inline code spans alone: `[x](#y)` shows link syntax. A
+        # link whose label holds code (`[`id`](#id)`) still matches first.
+        return LINK_OR_CODE_RE.sub(
+            lambda m: repl(m) if m.group("label") is not None else m.group(0), line
+        )
+
+    out = []
+    for line, in_code in fence_states(text.split("\n")):
+        out.append(line if in_code else rewrite_prose(line))
+    return "\n".join(out)
 
 
 def main():

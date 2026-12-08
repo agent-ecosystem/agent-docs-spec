@@ -5,3 +5,4 @@ site/build_and_sync
 
 .DS_Store
 site/node_modules/
+__pycache__/
