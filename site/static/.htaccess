@@ -10,13 +10,17 @@ RewriteEngine On
 # 3. llms.txt requests: agent discovery file
 
 # 1. Content negotiation — directory with index.md
+# A quality of 0 means "not acceptable" (RFC 9110, section 12.4.2), so
+# `text/markdown;q=0` is a refusal, not a request.
 RewriteCond %{HTTP_ACCEPT} text/markdown
+RewriteCond %{HTTP_ACCEPT} !text/markdown\s*(;[^,]*)?;\s*q\s*=\s*0(\.0{0,3})?\s*(,|;|$) [NC]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteCond %{REQUEST_FILENAME}/index.md -f
 RewriteRule ^(.*)$ /log-agent-signal.php?path=$1/index.md&trigger=content-negotiation [L,QSA]
 
 # 1. Content negotiation — file with .md equivalent
 RewriteCond %{HTTP_ACCEPT} text/markdown
+RewriteCond %{HTTP_ACCEPT} !text/markdown\s*(;[^,]*)?;\s*q\s*=\s*0(\.0{0,3})?\s*(,|;|$) [NC]
 RewriteCond %{REQUEST_FILENAME}.md -f
 RewriteRule ^(.*)$ /log-agent-signal.php?path=$1.md&trigger=content-negotiation [L,QSA]
 
