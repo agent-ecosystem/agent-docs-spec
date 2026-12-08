@@ -95,4 +95,31 @@ header_remove('Cache-Control');
 header_remove('Expires');
 header('Content-Type: ' . $contentType . '; charset=utf-8');
 header('Cache-Control: max-age=3600, must-revalidate');
+
+// Validators let caches and ingestion pipelines revalidate with a
+// conditional request instead of downloading the file again. readfile()
+// sends neither, so set them here.
+$etag = '"' . md5_file($file) . '"';
+$mtime = filemtime($file);
+header('ETag: ' . $etag);
+header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $mtime) . ' GMT');
+
+// If-None-Match takes precedence over If-Modified-Since (RFC 9110, 13.2.2).
+$ifNoneMatch = $_SERVER['HTTP_IF_NONE_MATCH'] ?? null;
+$ifModifiedSince = $_SERVER['HTTP_IF_MODIFIED_SINCE'] ?? null;
+if ($ifNoneMatch !== null) {
+    $tags = array_map(
+        fn($tag) => preg_replace('#^W/#', '', trim($tag)),
+        explode(',', $ifNoneMatch)
+    );
+    $notModified = in_array($etag, $tags, true) || in_array('*', $tags, true);
+} else {
+    $since = $ifModifiedSince !== null ? strtotime($ifModifiedSince) : false;
+    $notModified = $since !== false && $mtime <= $since;
+}
+if ($notModified) {
+    http_response_code(304);
+    exit;
+}
+
 readfile($file);
